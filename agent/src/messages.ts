@@ -45,7 +45,7 @@ export class InlineReply {
         ...cardProps,
         flygo_agent_message: { run_id: this.runId, engine: this.engine, seq: 1, streaming, ...(final ? { final: true } : {}) },
         ...(this.approval && !final ? { flygo_agent_approval: this.approval } : {}),
-        ...(this.extra ?? {}),
+        ...(final ? this.extra ?? {} : {}), // nhãn "trả lời agent" chỉ ở tin cuối, không ở tin tiến độ
       },
     };
   }
@@ -100,7 +100,6 @@ export class InlineReply {
         ...(this.where.root_id ? { flygo_reply: "thread" } : {}),
         ...props,
         flygo_agent_message: { run_id: x.runId, engine: this.engine, seq: 1, streaming: false },
-        ...(this.extra ?? {}),
       },
     };
   }
