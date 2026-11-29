@@ -80,9 +80,9 @@ test("tiến trình chết trước khi trả lời → chạy lại lượt m�
 });
 
 test("trần số phiên theo RAM và chọn phiên rảnh lâu nhất để đóng", () => {
-  expect(liveCap(16 * 1024 ** 3)).toBe(8);
-  expect(liveCap(4 * 1024 ** 3)).toBe(2);
-  expect(liveCap(128 * 1024 ** 3)).toBe(12);
+  expect(liveCap(16 * 1024 ** 3)).toBe(10);
+  expect(liveCap(4 * 1024 ** 3)).toBe(4);
+  expect(liveCap(128 * 1024 ** 3)).toBe(16);
   const mk = (k: string, t: number, busy = false) => ({ key: k, lastUsed: t, busy, dead: false }) as any;
   expect(lruVictim([mk("a", 5), mk("b", 1), mk("c", 0, true)], 3, 3)?.key).toBe("b");
   expect(lruVictim([mk("a", 5)], 3, 1)).toBeNull();

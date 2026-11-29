@@ -3,7 +3,7 @@
 //   - Bật bằng claude.keepAlive: true trong cấu hình bot. Tắt = như cũ (mỗi lượt một tiến trình).
 //   - Model / chế độ quyền đổi tại chỗ (control request set_model / set_permission_mode); thứ khác đổi (persona, quyền đầy đủ, tool,
 //     thư mục, người gọi qua Cổng AI, MCP ngoài, effort…) → mở lại tiến trình với --resume (sig trong prepare()).
-//   - Rảnh quá idleMin phút (mặc định 15) thì đóng; số phiên sống mỗi máy có trần (theo RAM), vượt thì đóng phiên lâu không dùng nhất.
+//   - Rảnh quá idleMin phút (mặc định và tối thiểu 60) thì đóng; số phiên sống mỗi máy có trần (theo RAM), vượt thì đóng phiên lâu không dùng nhất.
 //   - 🛑 dừng lượt = control request interrupt (tiến trình còn sống); không dừng được trong 10 s thì giết tiến trình.
 //   - Tiến trình chết giữa lượt mà chưa ra chữ → chạy lại lượt đó một lần bằng tiến trình mới (--resume).
 //   - mcp-chat tự hỏi runner ngữ cảnh lượt hiện tại theo SCOPE (/ctx), nên RUN_KEY / kênh mỗi lượt vẫn đúng; ask-hook cũng vậy.
@@ -30,6 +30,12 @@ export class LiveSession {
   private onLine: ((ev: any) => void) | null = null;
   private controls = new Map<string, (ok: boolean) => void>();
   private idleTimer: Timer | null = null;
+  /** Claude tự chạy một lượt ngoài lượt của runner (vd. task_notification khi tác vụ nền / sub-agent xong): nuốt tới "result"
+   *  để lượt sau không nhận nhầm đuôi của nó; lượt mới chờ lượt tự chạy xong rồi mới ghi tin. */
+  private side = false;
+  private sideWaiters: (() => void)[] = [];
+  private sideTimer: Timer | null = null;
+  onSide: ((ev: any) => void) | null = null;
   stderr = "";
 
   constructor(readonly key: string, readonly sig: string, readonly prep: Prep, private onDeath: (s: LiveSession) => void) {
@@ -62,15 +68,32 @@ export class LiveSession {
           continue;
         }
         if (ev.type === "system" && ev.subtype === "init" && ev.session_id) this.sessionId = ev.session_id;
-        this.onLine?.(ev);
+        if (this.onLine) this.onLine(ev); else this.sideEvent(ev);
       }
     }
     this.die();
   }
 
+  private sideEvent(ev: any) {
+    if (!this.side) {
+      this.side = true; this.busy = true;
+      if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
+      this.sideTimer = setTimeout(() => this.sideEnd(), 30 * 60_000); // phòng không bao giờ có "result"
+    }
+    try { this.onSide?.(ev); } catch {}
+    if (ev.type === "result") this.sideEnd();
+  }
+  private sideEnd() {
+    if (!this.side) return;
+    this.side = false; this.busy = false; this.lastUsed = Date.now();
+    if (this.sideTimer) { clearTimeout(this.sideTimer); this.sideTimer = null; }
+    for (const f of this.sideWaiters.splice(0)) f();
+  }
+
   private die() {
     if (this.dead) return;
     this.dead = true;
+    this.sideEnd();
     for (const cb of this.controls.values()) cb(false);
     this.controls.clear();
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -93,7 +116,9 @@ export class LiveSession {
   }
 
   /** Lượt: ghi tin, nhận sự kiện tới "result" (hoặc tiến trình thoát). */
-  turn(text: string, handle: (ev: any) => void): Promise<"result" | "exit"> {
+  async turn(text: string, handle: (ev: any) => void): Promise<"result" | "exit"> {
+    while (this.side && !this.dead) await new Promise<void>((r) => this.sideWaiters.push(r));
+    if (this.dead) return "exit";
     this.busy = true; this.lastUsed = Date.now();
     if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
     return new Promise((resolve) => {
@@ -108,7 +133,7 @@ export class LiveSession {
 
   idleAfter(ms: number) {
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => { if (!this.busy) this.close("rảnh quá lâu"); }, ms);
+    this.idleTimer = setTimeout(() => { if (!this.busy) this.close("rảnh quá lâu"); else this.idleAfter(ms); }, ms);
   }
 
   close(_why: string) {
@@ -124,7 +149,7 @@ export const userMsg = (text: string, uuid?: string) => ({ type: "user", ...(uui
 export function liveCap(totalBytes = os.totalmem()): number {
   const env = Number(process.env.FLYGO_LIVE_MAX);
   if (env > 0) return Math.floor(env);
-  return Math.max(2, Math.min(12, Math.floor((totalBytes * 0.2) / (400 * 1024 * 1024))));
+  return Math.max(4, Math.min(16, Math.floor((totalBytes * 0.25) / (400 * 1024 * 1024)))); // Sếp 30/11: ít đóng / mở phiên
 }
 
 /** Kho phiên sống dùng chung cả tiến trình runner (runner chung chạy nhiều bot). */
@@ -142,7 +167,7 @@ const keyOf = (o: LiveOpts, input: TurnInput) => `${o.botKey}|${input.mcpEnv.SCO
 /** Một lượt qua phiên sống. */
 export async function liveTurn(engine: EngineLike, prep: Prep, input: TurnInput, hooks: TurnHooks, signal: AbortSignal, o: LiveOpts): Promise<TurnResult> {
   const log = o.log ?? (() => {});
-  const idleMs = Math.max(1, Number(o.idleMin) || 15) * 60_000;
+  const idleMs = Math.max(60, Number(o.idleMin) || 60) * 60_000; // Sếp 30/11: giữ phiên sống tối thiểu 60 phút
   const key = keyOf(o, input);
   let live = livePool.get(key);
   // Phiên sống khác phiên Claude (bot vừa mở phiên mới / tách phiên) hoặc cấu hình đổi → mở lại.
@@ -213,7 +238,10 @@ export async function liveTurn(engine: EngineLike, prep: Prep, input: TurnInput,
   } finally {
     signal.removeEventListener("abort", onAbort);
     hooks.steerable?.(null);
-    if (!cur.dead) cur.idleAfter(idleMs);
+    if (!cur.dead) {
+      cur.idleAfter(idleMs);
+      cur.onSide = (ev) => { if (ev.type === "result") log(`phiên sống ${key}: Claude tự chạy một lượt ngoài (tác vụ nền / sub-agent xong), đã chờ xong`); };
+    }
   }
 }
 

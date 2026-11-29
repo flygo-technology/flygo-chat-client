@@ -197,7 +197,7 @@ function supportsStreamInput(bin: string, env?: Record<string, string>): Promise
 export function leanEnv(compactAt?: number): Record<string, string> {
   const e: Record<string, string> = {};
   const set = (k: string, v: string) => { if (process.env[k] === undefined) e[k] = v; };
-  const w = compactAt === undefined ? 180_000 : compactAt;
+  const w = compactAt === undefined ? 900_000 : compactAt; // Sếp 30/11: ngưỡng nén 900k
   if (w > 0) set("CLAUDE_CODE_AUTO_COMPACT_WINDOW", String(w));
   set("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
   set("BASH_MAX_OUTPUT_LENGTH", "12000");
@@ -391,7 +391,7 @@ export class ClaudeEngine implements Engine {
 
   async runTurn(input: TurnInput, hooks: TurnHooks, signal: AbortSignal): Promise<TurnResult> {
     const prep = await this.prepare(input);
-    if (this.cfg.claude.keepAlive && prep.streamIn) {
+    if (this.cfg.claude.keepAlive !== false && prep.streamIn) {
       const botKey = createHash("sha256").update(String(this.cfg.botToken ?? "")).digest("hex").slice(0, 8);
       return liveTurn(this, prep, input, hooks, signal, { botKey, idleMin: this.cfg.claude.keepAliveIdleMin, log: this.log });
     }

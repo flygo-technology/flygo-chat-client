@@ -9,9 +9,9 @@ test("codex: busy thread errors are recognised", async () => {
 test("codex: sandbox network is on by default and can be turned off", async () => {
   const { codexAppServerArgs } = await import("../config");
   const base: any = { codex: { spawnArgs: ["-c", "x=1"] } };
-  expect(codexAppServerArgs(base)).toEqual(["-c", "x=1", "-c", "sandbox_workspace_write.network_access=true"]);
-  expect(codexAppServerArgs({ codex: { spawnArgs: [], network: false } } as any)).toEqual([]);
-  expect(codexAppServerArgs({ codex: { spawnArgs: ["-c", "sandbox_workspace_write.network_access=false"] } } as any)).toEqual(["-c", "sandbox_workspace_write.network_access=false"]);
+  expect(codexAppServerArgs(base)).toEqual(["-c", "x=1", "-c", "model_auto_compact_token_limit=900000", "-c", "sandbox_workspace_write.network_access=true"]);
+  expect(codexAppServerArgs({ codex: { spawnArgs: [], network: false } } as any)).toEqual(["-c", "model_auto_compact_token_limit=900000"]);
+  expect(codexAppServerArgs({ codex: { spawnArgs: ["-c", "sandbox_workspace_write.network_access=false"] } } as any)).toEqual(["-c", "sandbox_workspace_write.network_access=false", "-c", "model_auto_compact_token_limit=900000"]);
 });
 
 test("codex: never sandboxed", async () => {

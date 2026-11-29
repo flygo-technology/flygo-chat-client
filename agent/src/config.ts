@@ -228,6 +228,8 @@ export function agentOptions(cfg: Config, marker = "") {
 /** Tham số chạy codex app-server: spawnArgs của cấu hình + bật mạng cho sandbox (trừ khi codex.network = false hoặc đã tự đặt). */
 export function codexAppServerArgs(cfg: Config): string[] {
   const a = [...cfg.codex.spawnArgs];
+  // Sếp 30/11: Codex tự nén ngữ cảnh ở 900k token (như Claude); cấu hình spawnArgs đặt sẵn thì giữ.
+  if (!a.some((x) => x.startsWith("model_auto_compact_token_limit"))) a.push("-c", `model_auto_compact_token_limit=${cfg.claude?.compactAt || 900_000}`);
   if (cfg.codex.network !== false && !a.some((x) => x.startsWith("sandbox_workspace_write.network_access"))) a.push("-c", "sandbox_workspace_write.network_access=true");
   return a;
 }
