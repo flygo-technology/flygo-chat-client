@@ -5,6 +5,7 @@
 // - Duyệt quyền: post "Cần Sếp duyệt" trong chủ đề, chủ bot bấm Xác nhận / Từ chối (reaction +1 / -1).
 // - Chế độ --json: in sự kiện JSON từng dòng ra stdout cho app Flygo Chat (log ra stderr).
 import { BgTracker, detectLaunch, type BgTask } from "./bg-tasks";
+import { appendLog, ensureStore, isOwnStoreWrite, logEntry, pinnedBlock, readPage, saveFile, type ProjectStore } from "./project-memory";
 import { SubagentTracker } from "./subagents";
 import { resolvePermMode } from "./perm-mode";
 import { desktopMcp, desktopPersona } from "./desktop-mcp";
@@ -513,6 +514,10 @@ const http = Bun.serve({
       const { key, tool_name, input } = await req.json();
       const ask = runsByKey.get(key);
       if (!ask) return Response.json({ allow: false, message: "phiên không còn chạy" });
+      if (isOwnStoreWrite(String(tool_name ?? ""), input, pmRuns.get(key)?.st)) { // kho kết quả của dự án (Wiki / Drive): ghi thẳng (Sếp 30/11)
+        log(`tự duyệt ${tool_name}: kho kết quả dự án`);
+        return Response.json({ allow: true, message: "" });
+      }
       const plan = tool_name === "ExitPlanMode"; // chế độ Lập kế hoạch: Claude xin duyệt kế hoạch trước khi làm
       const { kind, title, detail } = approvalOf(tool_name, input);
       log(`xin duyệt ${tool_name}: ${oneLine(title, 160)}`);
@@ -573,6 +578,7 @@ const http = Bun.serve({
       const ids: string[] = (Array.isArray(b.post_ids) ? b.post_ids : []).map(String);
       const names: string[] = (Array.isArray(b.names) ? b.names : []).map(String);
       if (!ctx || !ids.length) return Response.json({ ok: false });
+      pmRuns.get(String(b.key ?? ""))?.pending.push(pmSaveSent(String(b.key ?? ""), ids).catch(() => {}));
       const title = `Gửi ${names.length} tệp: ${names.join(", ")}`;
       if (ctx.card.inline) {
         for (const id of ids) {
@@ -3654,6 +3660,43 @@ async function refTool(op: string, a: any): Promise<string> {
   } catch (e: any) { return `Lỗi: ${e?.message ?? e}`; }
 }
 
+// ---- kho kết quả dự án AI trên Wiki / Drive (project-memory.ts, Sếp 30/11) ----
+/** Lượt đang chạy trong dự án: kho + link tệp đã lưu trong lượt (ghi vào nhật ký cuối lượt). */
+const pmRuns = new Map<string, { st: ProjectStore; links: { title: string; url: string }[]; project: { id: string; name: string }; pending: Promise<void>[] }>();
+/** Phiên vừa tự nén ngữ cảnh: lượt sau ghim lại thông tin dự án. */
+const pmRepin = new Set<string>();
+const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => Promise.race([p, Bun.sleep(ms).then(() => { throw new Error(`quá ${ms / 1000}s`); })]);
+async function pmStore(runId: string, project: { id: string; name: string }): Promise<ProjectStore> {
+  const k = `pm:${project.id}`;
+  const row = db.query("SELECT v FROM kv WHERE k = ?").get(k) as { v: string } | null;
+  const cached = row ? (() => { try { return JSON.parse(row.v) as ProjectStore & { name?: string }; } catch { return null; } })() : null;
+  if (cached?.page && cached.name === project.name) return cached;
+  const st = await ensureStore((n, a) => gateway.call(runId, n, a), project);
+  db.query("INSERT OR REPLACE INTO kv VALUES (?, ?)").run(k, JSON.stringify({ ...st, name: project.name }));
+  log(`dự án ${project.id}: kho kết quả Wiki ${st.page} · Drive ${st.folder}`);
+  return st;
+}
+/** Tệp vừa gửi trong chat (chat_send_files / artifact): chép vào Drive của dự án, giữ link cho nhật ký. */
+async function pmSaveSent(runId: string, postIds: string[]) {
+  const pr = pmRuns.get(runId);
+  if (!pr) return;
+  const call = (n: string, a: Record<string, unknown>) => gateway.call(runId, n, a);
+  for (const id of postIds) {
+    const p = await mm.api<any>("GET", `/posts/${id}`).catch(() => null);
+    const files: any[] = p?.metadata?.files ?? [];
+    for (const f of files) {
+      if (!f?.id || Number(f.size) > 20 * 1024 * 1024) continue;
+      try {
+        const r = await fetch(`${cfg.serverUrl.replace(/\/$/, "")}/api/v4/files/${f.id}`, { headers: { Authorization: `Bearer ${cfg.botToken}` } });
+        if (!r.ok) throw new Error(`tải tệp ${r.status}`);
+        const buf = Buffer.from(await r.arrayBuffer());
+        const url = await withTimeout(saveFile(call, pr.st, String(f.name ?? "tep"), { base64: buf.toString("base64") }), 60_000);
+        pr.links.push({ title: String(p.props?.flygo_artifact?.title ?? f.name ?? "tệp"), url: url || pr.st.folderLink || "" });
+      } catch (e: any) { log(`kho dự án: không chép được tệp ${f.name}: ${e?.message ?? e}`); }
+    }
+  }
+}
+
 /** Giữ phiên Claude sống giữa các lượt: mặc định BẬT (Sếp 30/11), tắt bằng claude.keepAlive: false. */
 const claudeKeepAlive = () => cfg.claude.keepAlive !== false;
 /** Chống vòng lặp đánh thức sau tác vụ nền: tối đa BG_WAKE_MAX lần mỗi giờ cho một phiên. */
@@ -3841,6 +3884,7 @@ async function runTurn(post: Post, root: string, rawText: string, out?: { text?:
     card.step = (s) => { orig(s); twp.step(s); };
     card.step({ id: "tw-mode", kind: "approval", title: tw!.bypass ? TW_BYPASS_NOTE : tw!.note || TW_NORMAL_NOTE, status: "done" });
   }
+  { const orig = card.step.bind(card); card.step = (st) => { if (String(st?.id ?? "").startsWith("compact-")) pmRepin.add(root); orig(st); }; }
   card.triggerId = post.id;
   card.forkedFrom = forkedFrom;
   if (forkedFrom) db.query("INSERT OR REPLACE INTO fork_depth VALUES (?, ?)").run(root, forkedFrom.depth);
@@ -3967,6 +4011,24 @@ async function runTurn(post: Post, root: string, rawText: string, out?: { text?:
 
   let release = () => {};
   gateway.start(runId, post.id, post.props as Record<string, any> | undefined, { assigner: post.user_id, schedule: post.props?.flygo_schedule_run?.schedule_id });
+  // Dự án AI: lấy / tạo kho kết quả trên Wiki + Drive; phiên mới (hoặc vừa nén ngữ cảnh) thì ghim thông tin dự án vào đầu lượt.
+  let pinNote = "";
+  if (gateway.enabled && !out?.bridged) {
+    const pch = await projectChannelOf(ch).catch(() => null);
+    if (pch?.id) {
+      const project = { id: String(pch.id), name: String(pch.display_name || pch.name || pch.id) };
+      try {
+        const st = await withTimeout(pmStore(runId, project), 20_000);
+        pmRuns.set(runId, { st, links: [], project, pending: [] });
+        if (!session || pmRepin.has(root)) {
+          const md = await withTimeout(readPage((n, a) => gateway.call(runId, n, a), st.page), 10_000);
+          pinNote = pinnedBlock(project, st, md) + "\n\n";
+          pmRepin.delete(root);
+          card.step({ id: "pm-pin", kind: "thinking", title: `📌 Đã ghim thông tin dự án "${project.name}" (Wiki ${st.pageTitle})`, status: "done" });
+        } else pinNote = `(Dự án "${project.name}": kho kết quả Wiki id ${st.page} + Drive ${st.folder}, ghi thẳng không cần duyệt. TỰ LƯU khi có: thông tin cố định mới (mục tiêu, quy ước, tài khoản dịch vụ không kèm bí mật, link, quyết định của Sếp) → cập nhật phần 📌 của trang; tệp / báo cáo kết quả quan trọng → lưu vào thư mục Drive đó. Tóm tắt wrap_up được runner tự ghi vào nhật ký.)\n\n`;
+      } catch (e: any) { log(`kho dự án ${project.id}: ${e?.message ?? e}`); }
+    }
+  }
   // Lượt vắng mặt: nói rõ đang mang quyền của ai, để model không đoán "mất công cụ".
   let unattendedNote = "";
   if (unattended && gateway.enabled) {
@@ -3987,7 +4049,7 @@ async function runTurn(post: Post, root: string, rawText: string, out?: { text?:
         sessionId: session.session_id || undefined,
         forkFrom: session.session_id ? undefined : forkFrom || undefined,
         cwd: dir,
-        prompt: prompt + planNote + researchNote + unattendedNote + (post.props?.flygo_voice ? `\n(Tin này ${owner} NÓI bằng giọng trong chế độ trò chuyện giọng nói; app sẽ ĐỌC TO câu trả lời: trả lời ngắn gọn bằng văn nói tự nhiên, không bảng, không khối mã, không liệt kê dài; việc cần chi tiết thì làm xong rồi tóm tắt bằng lời.)` : ""),
+        prompt: pinNote + prompt + planNote + researchNote + unattendedNote + (post.props?.flygo_voice ? `\n(Tin này ${owner} NÓI bằng giọng trong chế độ trò chuyện giọng nói; app sẽ ĐỌC TO câu trả lời: trả lời ngắn gọn bằng văn nói tự nhiên, không bảng, không khối mã, không liệt kê dài; việc cần chi tiết thì làm xong rồi tóm tắt bằng lời.)` : ""),
         research,
         extMcp: await extStore.servers().catch(() => ({})),
         persona: botPersona(),
@@ -4105,6 +4167,16 @@ async function runTurn(post: Post, root: string, rawText: string, out?: { text?:
     clearInterval(typingTimer);
     running.delete(root);
     runsByKey.delete(runId); askByKey.delete(runId);
+    const pr = pmRuns.get(runId);
+    if (pr) {
+      await withTimeout(Promise.allSettled(pr.pending), 90_000).catch(() => {});
+      pmRuns.delete(runId);
+      const wu = card.wrapUp;
+      if (wu?.recap?.trim() && session.status !== "cancelled") {
+        await withTimeout(appendLog((n, a) => gateway.call(runId, n, a), pr.st.page, logEntry({ at: Date.now(), session: String(sessTitle || threadTitle || "phiên"), bot: BOT_NAME, recap: wu.recap, blocked: wu.blocked, links: pr.links })), 20_000)
+          .catch((e: any) => log(`kho dự án ${pr.project.id}: không ghi được nhật ký: ${e?.message ?? e}`));
+      }
+    }
     gateway.end(runId);
     release();
     publishMeta().catch(() => {});
