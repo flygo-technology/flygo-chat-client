@@ -123,7 +123,6 @@ class _MailWebViewState extends State<MailWebView> {
     try {
       final web = _web ??= WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted) // chỉ cho lệnh đo / cuộn của app (CSP chặn script của thư)
-        ..setBackgroundColor(Colors.white)
         ..addJavaScriptChannel('FlygoMail', onMessageReceived: _onMessage)
         ..setNavigationDelegate(NavigationDelegate(
           onNavigationRequest: (r) {
@@ -137,6 +136,8 @@ class _MailWebViewState extends State<MailWebView> {
           // Không chuyển về cách vẽ cũ vì lỗi tài nguyên: WKWebView báo cả lần nạp bị huỷ (-999) / ảnh lỗi như lỗi khung chính.
           onWebResourceError: (e) => _diag('resource ${e.errorCode} ${e.errorType} main=${e.isForMainFrame} ${e.description}'),
         ));
+      // macOS: setBackgroundColor ném UnimplementedError (setOpaque) -> trước đây làm khung thư rơi về cách vẽ cũ. Nền trắng đã có từ CSS.
+      if (!Platform.isMacOS) await web.setBackgroundColor(Colors.white).catchError((_) {});
       await _load(web);
     } catch (e, st) {
       _diag('start $e\n$st');
