@@ -100,6 +100,10 @@ class TokenStore {
 
 class LoginCancelled implements Exception {}
 
+/// Đăng nhập qua Flygo ID (nút "Đăng nhập Flygo ID", mật khẩu đổi qua Flygo ID, phiên gốc Flygo ID): TẮT (Sếp 30/11:
+/// "phần đăng nhập đang bị điều hướng qua hệ thống khác, quay lại như ban đầu"). Bật lại = true.
+const kFlygoIdLogin = false;
+
 /// Flygo ID cần mã xác minh hai bước: hỏi mã rồi gọi [AuthService.finishTwoFactor].
 class TwoFactorRequired implements Exception {
   const TwoFactorRequired();
@@ -112,7 +116,7 @@ class AuthService {
   static Future<String> loginWithPassword(String login, String password) async {
     // Máy chủ có Flygo ID: đăng nhập Flygo ID trong app rồi đổi lấy phiên chat (giữ luôn phiên Flygo ID cho màn
     // quản trị). Máy chủ chưa bật (404) hoặc tài khoản chưa có ở Flygo ID: quay về đăng nhập mật khẩu của chat.
-    if (Uri.tryParse(kServerUrl)?.host == Uri.parse(kChatIssuer).host) {
+    if (kFlygoIdLogin && Uri.tryParse(kServerUrl)?.host == Uri.parse(kChatIssuer).host) {
       // Phiên Flygo ID là phiên gốc; chỉ máy chủ chưa bật đổi phiên (404 / not_enabled) mới dùng đăng nhập cũ.
       final id = FlygoSession.instance;
       try {
@@ -153,7 +157,7 @@ class AuthService {
   }
 
   /// Máy chủ dùng Flygo ID làm phiên gốc (chat.flygo.vn).
-  static bool get flygoIdRoot => Uri.tryParse(kServerUrl)?.host == Uri.parse(kChatIssuer).host;
+  static bool get flygoIdRoot => kFlygoIdLogin && Uri.tryParse(kServerUrl)?.host == Uri.parse(kChatIssuer).host;
 
   /// Kiểm tra một địa chỉ có phải máy chủ chat không.
   static Future<bool> ping(String url) async {

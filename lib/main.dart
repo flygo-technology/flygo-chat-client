@@ -963,7 +963,7 @@ class _RootState extends State<Root> {
         onEmail: _loginEmail,
         onPasswordLogin: _loginPassword,
         onGoogle: _loginGoogle,
-        onFlygoId: kServerUrl.isEmpty || AuthService.flygoIdRoot ? _loginFlygoId : null,
+        onFlygoId: kFlygoIdLogin && (kServerUrl.isEmpty || AuthService.flygoIdRoot) ? _loginFlygoId : null,
         // Máy tính: đăng nhập bằng QR quét từ điện thoại cùng mạng LAN.
         onQrLogin: !isDesktop
             ? null
