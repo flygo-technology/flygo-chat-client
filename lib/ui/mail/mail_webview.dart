@@ -7,7 +7,7 @@
 //   - Nền tảng không có WebView (Windows / Linux / web): dùng MailHtml cũ.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show File, FileMode, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -134,10 +134,12 @@ class _MailWebViewState extends State<MailWebView> {
             return NavigationDecision.prevent;
           },
           onPageFinished: (_) => _afterLoad(),
-          onWebResourceError: (e) { if (e.isForMainFrame == true && mounted) setState(() => _failed = true); },
+          // Không chuyển về cách vẽ cũ vì lỗi tài nguyên: WKWebView báo cả lần nạp bị huỷ (-999) / ảnh lỗi như lỗi khung chính.
+          onWebResourceError: (e) => _diag('resource ${e.errorCode} ${e.errorType} main=${e.isForMainFrame} ${e.description}'),
         ));
       await _load(web);
-    } catch (_) {
+    } catch (e, st) {
+      _diag('start $e\n$st');
       if (mounted) setState(() => _failed = true);
     }
   }
@@ -194,6 +196,15 @@ class _MailWebViewState extends State<MailWebView> {
       final pos = Scrollable.maybeOf(context)?.position;
       if (pos != null) pos.jumpTo((pos.pixels + (j['dy'] as num).toDouble()).clamp(pos.minScrollExtent, pos.maxScrollExtent));
     }
+  }
+
+  /// Ghi lỗi WebView thư vào ~/Library/Logs/flygo-mail-webview.log (bản release không có console) để chẩn đoán.
+  static void _diag(String s) {
+    try {
+      final home = Platform.environment['HOME'];
+      if (home == null) return;
+      File('$home/Library/Logs/flygo-mail-webview.log').writeAsStringSync('${DateTime.now().toIso8601String()} $s\n', mode: FileMode.append);
+    } catch (_) {}
   }
 
   static String _mime(Uint8List b) {
