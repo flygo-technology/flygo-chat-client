@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 // Thư: vẽ nội dung HTML của thư bằng widget (không dùng WebView, không chạy script, không tải ảnh ngoài khi chưa cho phép).
 // Hỗ trợ phần hay gặp trong thư công việc: đoạn, xuống dòng, đậm/nghiêng/gạch chân, link, tiêu đề, danh sách,
@@ -259,7 +260,7 @@ class _Builder {
             ),
           );
         }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final c in cells) ...blocks(c.nodes, style: st)]);
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final c in cells) ...blocks(c.nodes, style: _styled(c, st))]);
       case 'tr':
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final c in e.children) ...blocks(c.nodes, style: st)]);
       default:
@@ -283,7 +284,24 @@ class _Builder {
       final px = double.parse(fs.group(1)!);
       if (px >= 9 && px <= 28) s = s.copyWith(fontSize: px);
     }
-    if (css.contains('color:#888') || css.contains('color: #888') || css.contains('color:gray') || css.contains('color:grey')) s = s.copyWith(color: s.color?.withValues(alpha: .6));
+    // Màu chữ / màu nền của thư (style="color:…; background-color:…", <font color>, bgcolor): trước đây bỏ hết nên thư có màu
+    // (DHL, ngân hàng…) hiện toàn đen (Sếp 30/11). Màu chữ quá gần nền của giao diện thì chỉnh cho đọc được.
+    final fg = mailCssColor(RegExp(r'(?:^|[;\s"])color\s*:\s*([^;!]+)').firstMatch(css)?.group(1)) ?? (e.localName == 'font' ? mailCssColor(e.attributes['color']) : null);
+    final bg = mailCssColor(RegExp(r'background(?:-color)?\s*:\s*([^;!]+)').firstMatch(css)?.group(1)) ?? (e.localName == 'mark' ? const Color(0xFFFFF59D) : null);
+    if (bg != null && bg.a > 0) {
+      final pageBg = Theme.of(context).colorScheme.surface;
+      // nền trắng / gần nền trang: bỏ (thư thiết kế cho nền trắng, giao diện tối không bị mảng trắng)
+      final whiteish = bg.computeLuminance() > .85 && HSLColor.fromColor(bg).saturation < .2;
+      final near = (bg.r - pageBg.r).abs() + (bg.g - pageBg.g).abs() + (bg.b - pageBg.b).abs() < .12;
+      if (!near && !whiteish) {
+        s = s.copyWith(backgroundColor: bg);
+        if (fg == null) s = s.copyWith(color: bg.computeLuminance() > .45 ? Colors.black : Colors.white);
+      }
+    }
+    if (fg != null) {
+      final onBg = s.backgroundColor ?? Theme.of(context).colorScheme.surface;
+      s = s.copyWith(color: mailReadable(fg, onBg));
+    }
     return s;
   }
 
@@ -398,4 +416,58 @@ class _Builder {
           Flexible(child: Text(alt, style: base.copyWith(fontSize: 12.5, color: Theme.of(context).hintColor), overflow: TextOverflow.ellipsis)),
         ]),
       );
+}
+
+
+/// Màu CSS trong thư: #rgb, #rrggbb, #rrggbbaa, rgb()/rgba(), tên màu thông dụng. Không hiểu thì null (giữ màu giao diện).
+Color? mailCssColor(String? v) {
+  if (v == null) return null;
+  final c = v.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+  if (c.isEmpty || c == 'inherit' || c == 'initial' || c == 'currentcolor' || c == 'transparent' || c == 'windowtext' || c == 'auto') return null;
+  if (c.startsWith('#')) {
+    var h = c.substring(1);
+    if (h.length == 3 || h.length == 4) h = h.split('').map((x) => '$x$x').join();
+    if (h.length == 6) {
+      h = 'ff$h';
+    } else if (h.length == 8) {
+      h = h.substring(6) + h.substring(0, 6);
+    } else {
+      return null;
+    }
+    final n = int.tryParse(h, radix: 16);
+    return n == null ? null : Color(n);
+  }
+  final m = RegExp(r'^rgba?\((\d+(?:\.\d+)?)(%?),(\d+(?:\.\d+)?)(%?),(\d+(?:\.\d+)?)(%?)(?:,([\d.]+))?\)$').firstMatch(c);
+  if (m != null) {
+    int ch(int i) { final x = double.parse(m.group(i)!); return (m.group(i + 1) == '%' ? x * 2.55 : x).round().clamp(0, 255); }
+    final a = double.tryParse(m.group(7) ?? '1') ?? 1;
+    return Color.fromARGB((a.clamp(0, 1) * 255).round(), ch(1), ch(3), ch(5));
+  }
+  const named = {
+    'black': 0xFF000000, 'white': 0xFFFFFFFF, 'red': 0xFFFF0000, 'darkred': 0xFF8B0000, 'maroon': 0xFF800000, 'green': 0xFF008000,
+    'darkgreen': 0xFF006400, 'lime': 0xFF00FF00, 'blue': 0xFF0000FF, 'navy': 0xFF000080, 'darkblue': 0xFF00008B, 'yellow': 0xFFFFFF00,
+    'orange': 0xFFFFA500, 'darkorange': 0xFFFF8C00, 'purple': 0xFF800080, 'gray': 0xFF808080, 'grey': 0xFF808080, 'silver': 0xFFC0C0C0,
+    'teal': 0xFF008080, 'olive': 0xFF808000, 'fuchsia': 0xFFFF00FF, 'magenta': 0xFFFF00FF, 'aqua': 0xFF00FFFF, 'cyan': 0xFF00FFFF,
+    'brown': 0xFFA52A2A, 'crimson': 0xFFDC143C, 'gold': 0xFFFFD700, 'pink': 0xFFFFC0CB, 'darkgray': 0xFFA9A9A9, 'darkgrey': 0xFFA9A9A9,
+    'lightgray': 0xFFD3D3D3, 'lightgrey': 0xFFD3D3D3, 'dimgray': 0xFF696969, 'dimgrey': 0xFF696969, 'royalblue': 0xFF4169E1, 'steelblue': 0xFF4682B4,
+    'indigo': 0xFF4B0082, 'violet': 0xFFEE82EE, 'tomato': 0xFFFF6347, 'firebrick': 0xFFB22222, 'seagreen': 0xFF2E8B57, 'forestgreen': 0xFF228B22,
+  };
+  final n = named[c];
+  return n == null ? null : Color(n);
+}
+
+/// Màu chữ đọc được trên nền [bg]: đen / trắng thuần thì theo giao diện (null-safe: trả màu chữ mặc định gần nhất), màu có sắc
+/// mà tương phản quá thấp (vd. chữ xanh đậm trên nền tối) thì làm sáng / tối dần tới khi đủ đọc.
+Color mailReadable(Color fg, Color bg) {
+  double contrast(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    return (math.max(la, lb) + .05) / (math.min(la, lb) + .05);
+  }
+  if (contrast(fg, bg) >= 3) return fg;
+  final dark = bg.computeLuminance() < .5;
+  var h = HSLColor.fromColor(fg);
+  for (var i = 0; i < 12 && contrast(h.toColor(), bg) < 3; i++) {
+    h = h.withLightness((h.lightness + (dark ? .07 : -.07)).clamp(0.0, 1.0));
+  }
+  return h.toColor().withValues(alpha: fg.a);
 }
