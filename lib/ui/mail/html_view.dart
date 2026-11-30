@@ -58,6 +58,9 @@ Uri? mailLinkUri(String href) {
   return u;
 }
 
+/// Phần thư cũ được trích (Gmail gmail_quote, blockquote cite).
+bool isMailQuote(dom.Element e) => _isQuote(e);
+
 bool _isQuote(dom.Element e) =>
     e.classes.contains('gq') || e.classes.contains('gmail_quote') || (e.localName == 'blockquote' && e.attributes['type'] == 'cite');
 

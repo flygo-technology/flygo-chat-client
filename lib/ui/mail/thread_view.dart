@@ -13,6 +13,7 @@ import '../open_file.dart' show openLocalFile;
 import 'attachments.dart';
 import 'compose.dart';
 import 'html_view.dart';
+import 'mail_webview.dart';
 import 'image_trust.dart';
 import 'skeleton.dart';
 import 'model.dart';
@@ -280,29 +281,8 @@ class ThreadViewState extends State<ThreadView> {
   }
 
   late final _files = AttachmentFiles(store.api);
-  final _imagesShown = <String>{};
 
-  bool _imagesOn(MailMessage m) => _imagesShown.contains(m.id) || MailImageTrust.senders.contains(m.from.email.toLowerCase());
-
-  /// Ảnh từ mạng đang ẩn: một dòng thay cho từng ô "Ảnh"; cho hiện thư này hoặc luôn hiện từ người gửi.
-  Widget _imagesBar(MailMessage m, MailColors mc) => Container(
-        key: ValueKey('mail-images-${m.id}'),
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-        decoration: BoxDecoration(color: mc.surface2, borderRadius: BorderRadius.circular(10)),
-        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 2, children: [
-          Icon(Icons.hide_image_outlined, size: 18, color: mc.muted),
-          Padding(padding: const EdgeInsets.only(left: 4, right: 6), child: Text('Hình ảnh trong thư đang ẩn', style: TextStyle(fontSize: 13, color: mc.muted))),
-          TextButton(key: const ValueKey('mail-images-show'), onPressed: () => setState(() => _imagesShown.add(m.id)), child: const Text('Hiển thị hình ảnh')),
-          TextButton(
-            onPressed: () async {
-              await MailImageTrust.trust(m.from.email);
-              if (mounted) setState(() {});
-            },
-            child: Text('Luôn hiện từ ${m.from.email}', overflow: TextOverflow.ellipsis),
-          ),
-        ]),
-      );
+  bool _imagesOn(MailMessage m) => true; // Sếp 30/11: luôn hiện ảnh
 
   /// Ảnh dán trong thư: tải một lần, dùng chung cho thân thư và trình xem ảnh.
   final _inlineImgs = <String, Future<Uint8List?>>{};
@@ -431,7 +411,9 @@ class ThreadViewState extends State<ThreadView> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => MailBackGesture(onBack: widget.onBack, child: _build(context));
+
+  Widget _build(BuildContext context) {
     final mc = MailColors.of(context);
     final t = _t;
     final idx = store.items.indexWhere((x) => x.id == widget.threadId);
@@ -848,16 +830,19 @@ class ThreadViewState extends State<ThreadView> {
                 ),
                 if (open) ...[
                   const SizedBox(height: 10),
-                  if (MailImageTrust.hasRemoteImages(m.html) && !_imagesOn(m)) _imagesBar(m, mc),
-                  MailHtml(
-                    m.html,
-                    key: ValueKey('${m.id}-${_imagesOn(m)}'),
-                    style: TextStyle(fontSize: 14.5, height: 1.55, color: mc.text),
-                    inlineImage: _inlineImage,
-                    loadImages: _imagesOn(m),
-                    onImageTap: (src) => _viewImage(m, src),
-                    onLink: _openLink,
-                  ),
+                  // Sếp 30/11: thư HTML hiện bằng WebView như Gmail, luôn hiện ảnh.
+                  if (mailWebViewSupported)
+                    MailWebView(m.html, key: ValueKey('web-${m.id}'), inlineImage: _inlineImage, onLink: _openLink)
+                  else
+                    MailHtml(
+                      m.html,
+                      key: ValueKey('${m.id}-${_imagesOn(m)}'),
+                      style: TextStyle(fontSize: 14.5, height: 1.55, color: mc.text),
+                      inlineImage: _inlineImage,
+                      loadImages: _imagesOn(m),
+                      onImageTap: (src) => _viewImage(m, src),
+                      onLink: _openLink,
+                    ),
                   if (m.attachments.isNotEmpty) ...[
                     Divider(color: mc.line, height: 24),
                     Row(children: [
