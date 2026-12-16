@@ -16,6 +16,7 @@ import '../data/servers.dart';
 import '../state/app_state.dart';
 import 'mini_app_view.dart';
 import 'theme.dart';
+import '../v3/v3_org_page.dart';
 
 // Đăng nhập máy tính bằng QR (cùng mạng LAN):
 // 1. Máy tính mở một cổng TCP tạm trên LAN, hiện QR chứa: máy chủ chat, IP:cổng, mã dùng một lần (nonce),
@@ -242,6 +243,9 @@ class _QrScanPageState extends State<QrScanPage> {
       if (raw == null) return;
       _handling = true;
       await _ctl.stop();
+      if (!mounted) return;
+      // Mã đăng nhập máy tính của tổ chức v3 (https://<tổ chức>/qr/<id>): mở trong trang tổ chức (có passkey).
+      if (await openV3Qr(context, raw)) return;
       if (!mounted) return;
       if (await openScannedMiniApp(context, raw)) {
         if (mounted) Navigator.of(context).pop();

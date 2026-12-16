@@ -1,12 +1,15 @@
 import 'dart:async';
 
 import '../i18n/i18n.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/servers.dart';
 import '../update/build_label.dart';
+import 'app_route.dart';
 import 'theme.dart';
+import '../v3/v3_org_page.dart';
 
 /// Đăng nhập: nhập email công ty trước. Tên miền của email cho biết máy chủ chat của công ty: app tự dò và
 /// điền sẵn ô máy chủ bên dưới, rồi tự mở đăng nhập Google của đúng máy chủ đó. Công ty dùng địa chỉ khác thì
@@ -336,6 +339,20 @@ class _LoginPageState extends State<LoginPage> {
                       onPressed: busy ? null : widget.onQrLogin,
                       icon: const Icon(Icons.qr_code_2_rounded),
                       label: Text(tr('Đăng nhập bằng QR'), style: const TextStyle(fontSize: 16)),
+                    ),
+                  ),
+                ],
+                // Tổ chức Flygo v3: không cần đăng nhập máy chủ chat (trang tổ chức đăng nhập bằng passkey).
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26))),
+                      onPressed: busy ? null : () => Navigator.of(context).push(AppPageRoute(builder: (_) => const V3OrgsPage())),
+                      icon: const Icon(Icons.apartment_rounded),
+                      label: Text(tr('Tổ chức v3'), style: const TextStyle(fontSize: 16)),
                     ),
                   ),
                 ],

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../data/servers.dart';
 import 'theme.dart';
+import '../v3/v3_org_page.dart';
+import '../v3/v3_orgs.dart';
 
 /// Nút hiện tên máy chủ đang dùng; bấm vào thả danh sách máy chủ.
 class ServerSelectButton extends StatelessWidget {
@@ -91,7 +93,9 @@ class ServerTitle extends StatelessWidget {
 const kAddServer = 'add-server:';
 
 /// Danh sách máy chủ + "Thêm máy chủ mới". Trả về địa chỉ được chọn, hoặc [kAddServer].
-Future<String?> showServerPicker(BuildContext context) {
+Future<String?> showServerPicker(BuildContext context) async {
+  await V3Orgs.load();
+  if (!context.mounted) return null;
   return showModalBottomSheet<String>(
     context: context,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
@@ -127,6 +131,31 @@ Future<String?> showServerPicker(BuildContext context) {
                 ),
                 onTap: () => Navigator.pop(ctx, e.url),
               ),
+            // Tổ chức Flygo v3: mở trang tổ chức trong WebView (lib/v3/), không đổi máy chủ chat đang dùng.
+            for (final h in V3Orgs.hosts)
+              ListTile(
+                leading: Icon(Icons.apartment_rounded, color: pal.accentText),
+                title: Text(h.split('.').first, style: TextStyle(color: pal.text, fontWeight: FontWeight.w500)),
+                subtitle: Text('v3 · $h', style: TextStyle(color: pal.sub)),
+                trailing: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: tr('Bỏ tổ chức này'),
+                    icon: Icon(Icons.close, color: pal.sub, size: 22),
+                    onPressed: () async {
+                      await V3Orgs.remove(h);
+                      setSheet(() {});
+                    },
+                  ),
+                ),
+                onTap: () {
+                  final nav = Navigator.of(ctx);
+                  nav.pop();
+                  openV3Org(nav.context, h);
+                },
+              ),
             Divider(color: pal.divider, height: 1),
             // Nút thêm máy chủ căn giữa.
             Padding(
@@ -137,6 +166,19 @@ Future<String?> showServerPicker(BuildContext context) {
                   label: Text(tr('Thêm máy chủ mới'), style: TextStyle(color: pal.accentText, fontWeight: FontWeight.w600, fontSize: 15)),
                   onPressed: () => Navigator.pop(ctx, kAddServer),
                 ),
+              ),
+            ),
+            Center(
+              child: TextButton.icon(
+                icon: Icon(Icons.apartment_rounded, color: pal.accentText),
+                label: Text(tr('Thêm tổ chức v3'), style: TextStyle(color: pal.accentText, fontWeight: FontWeight.w600, fontSize: 15)),
+                onPressed: () async {
+                  final nav = Navigator.of(ctx);
+                  final h = await addV3Org(ctx);
+                  if (h == null) return;
+                  nav.pop();
+                  openV3Org(nav.context, h);
+                },
               ),
             ),
             const SizedBox(height: 8),

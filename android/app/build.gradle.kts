@@ -33,6 +33,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Flygo Chat"
     }
 
     // Khoá upload Google Play: android/key.properties (không đưa vào git), trỏ tới tệp .jks.
@@ -63,6 +64,15 @@ android {
             dimension = "store"
             signingConfig = signingConfigs.findByName("play")
         }
+        // v3test: bản thử tổ chức v3 cài song song với app thật (gói khác), ký khoá debug, không tự cập nhật
+        // (build với --dart-define=NO_SELF_UPDATE=true). google-services.json riêng ở src/v3test/ (không vào git).
+        create("v3test") {
+            dimension = "store"
+            applicationIdSuffix = ".v3test"
+            versionNameSuffix = "-v3test"
+            signingConfig = signingConfigs.getByName("debug")
+            manifestPlaceholders["appLabel"] = "Flygo v3 (thử)"
+        }
     }
 
     buildTypes {
@@ -89,4 +99,6 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // Cập nhật qua Google Play ngay trong app (bản flavor play, PlayUpdate.kt).
     implementation("com.google.android.play:app-update:2.1.0")
+    // Passkey (WebAuthn) trong WebView của tổ chức v3 (V3WebAuthn.kt): WebSettingsCompat.setWebAuthenticationSupport.
+    implementation("androidx.webkit:webkit:1.15.0")
 }

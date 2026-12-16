@@ -42,6 +42,8 @@ class MainActivity : FlutterFragmentActivity() {
         shareIn = ShareIn(this, flutterEngine.dartExecutor.binaryMessenger).also { it.handle(intent) }
         // Cập nhật qua Google Play (PlayUpdate.kt): chỉ bản flavor play dùng tới.
         PlayUpdate(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Passkey trong WebView của tổ chức v3 (V3WebAuthn.kt).
+        V3WebAuthn(applicationContext, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "flygo/urgent").setMethodCallHandler { call, result ->
             if (call.method != "overLock") return@setMethodCallHandler result.notImplemented()
             overLock(call.arguments == true)
